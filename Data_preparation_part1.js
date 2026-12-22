@@ -1,7 +1,7 @@
 // =============================================================================
 // Landsat_seasonal_composites.js
 //
-// Data preparation for winter cover crop classification in the Maumee River
+// Data preparation, part 1, for winter cover crop classification in the Maumee River
 // Watershed: two Landsat composites per cover crop season, masked to the corn
 // and soybean fields of the preceding summer.
 // Used in: KC, Zhao, Romanko & Khanal (2021), Remote Sensing 13(14), 2689.
@@ -180,7 +180,8 @@ SEASON_START_YEARS.forEach(function(year) {
     image: seasonStack(year).set({
       season: year + '-' + (year + 1),
       season_start_year: year,
-      cdl_year: year
+      cdl_year: year,
+      source: 'Landsat'
     }),
     description: name,
     assetId: ASSET_FOLDER + '/' + name,
