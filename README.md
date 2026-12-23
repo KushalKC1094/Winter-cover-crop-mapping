@@ -12,11 +12,12 @@ This repository contains Google Earth Engine scripts developed for research on t
 
 The paper mapped winter cover crops across the watershed for the 2008–09 to 2019–20 seasons with a random forest classifier trained on Landsat seasonal composites. It distinguished four categories (winter hardy, winter kill, spring emergent, and no cover), with an overall accuracy of 75%. The repository contains the paper's workflow, in the order the scripts are run:
 
-1. `Data_preparation_part1.js`: Landsat composites for each season.
-2. `Data_preparation_part2.js`: Landsat–MODIS fused (HISTARFM) composites for seasons where Landsat alone leaves gaps.
-3. `Classification.js`: random forest classification into the four categories.
-4. `Map_area_classified_results.js`: area of each category per season, maps, and GeoTIFFs of the classified results.
-5. `Harmonic_analysis_NDVI.js`: cover crop phenology from a harmonic model of NDVI (independent of steps 1–4).
+1. `Data preparation part1.js`: Landsat composites for each season.
+2. `Data preparation part2.js`: Landsat–MODIS fused (HISTARFM) composites for seasons where Landsat alone leaves gaps.
+3. `Ground_truth_NDVI.js` (optional): NDVI time series of surveyed fields, to help assign their cover crop category when preparing ground truth. It does not feed into the classification code.
+4. `Classification.js`: random forest classification into the four categories, trained and tested on labeled points you provide.
+5. `Map_area_classified_results.js`: area of each category per season, maps, and GeoTIFFs of the classified results.
+6. `Harmonic analysis NDVI.js`: cover crop phenology from a harmonic model of NDVI (independent of steps 1–5).
 
 The resulting cover crop maps were later used to assess the yield and water quality effects of cover crops; see [GEE-data_large_scale_yield_modeling](https://github.com/KushalKC1094/GEE-data_large_scale_yield_modeling).
 
@@ -39,17 +40,18 @@ All scripts are Google Earth Engine JavaScript and are run in the [GEE Code Edit
 
 | File | Description |
 |---|---|
-| `Data_preparation_part1.js` | **Data preparation for the paper, part 1.** Two Landsat composites per season (October–December and January–April) for 2008–09 to 2019–20, masked to the preceding summer's corn and soybean fields and saved as one 26-band Earth Engine asset per season. Updated to run as is; see [Running the data preparation](#running-the-data-preparation). |
-| `Data_preparation_part2.js` | **Data preparation for the paper, part 2.** The same composites built from HISTARFM gap-filled imagery, for the seasons where Landsat alone leaves gaps (2009–10, 2012–13, 2014–15, and 2017–18 in the original script). Same band names and output format as part 1. |
+| `Data preparation part1.js` | **Data preparation for the paper, part 1.** Two Landsat composites per season (October–December and January–April) for 2008–09 to 2019–20, masked to the preceding summer's corn and soybean fields and saved as one 26-band Earth Engine asset per season. Updated to run as is; see [Running the data preparation](#running-the-data-preparation). |
+| `Data preparation part2.js` | **Data preparation for the paper, part 2.** The same composites built from HISTARFM gap-filled imagery, for the seasons where Landsat alone leaves gaps (2009–10, 2012–13, 2014–15, and 2017–18 in the original script). Same band names and output format as part 1. |
+| `Ground_truth_NDVI.js` | **Optional: help with labeling ground truth.** NDVI time series over each season for surveyed fields, charted and exported per field and date, to help decide each field's cover crop category. Not used by the classification code. See [Labeling the ground truth (optional)](#labeling-the-ground-truth-optional). |
 | `Classification.js` | **Classification for the paper.** Trains a random forest on labeled points, reports accuracy and variable importance, and maps the four cover crop categories for every season. See [Running the classification](#running-the-classification). |
 | `Map_area_classified_results.js` | **Area and maps for the paper.** Area (km²) and share of each cover crop category per season, a chart of the shares over time, maps of the classified results with a legend, and GeoTIFF exports of the four-class maps. See [Area and maps](#area-and-maps). |
-| `Harmonic_analysis_NDVI.js` | **Phenology analysis for the paper.** Fits a harmonic model to Landsat 8 NDVI over each season (October–April) and charts and exports the observed and fitted NDVI per field. See [Running the harmonic analysis](#running-the-harmonic-analysis). |
+| `Harmonic analysis NDVI.js` | **Phenology analysis for the paper.** Fits a harmonic model to Landsat 8 NDVI over each season (October–April) and charts and exports the observed and fitted NDVI per field. See [Running the harmonic analysis](#running-the-harmonic-analysis). |
 
 Please inspect each script to understand its specific inputs, assumptions, dependencies, and expected outputs before using it.
 
 ## Running the Data Preparation
 
-Both data preparation scripts are run the same way and produce assets with the same band names, so a classification can use either. `Data_preparation_part1.js` uses public datasets only. `Data_preparation_part2.js` also needs access to HISTARFM (step 1).
+Both data preparation scripts are run the same way and produce assets with the same band names, so a classification can use either. `Data preparation part1.js` uses public datasets only. `Data preparation part2.js` also needs access to HISTARFM (step 1).
 
 1. Register for [Google Earth Engine](https://code.earthengine.google.com/) with a Google Cloud project (free for noncommercial research). For part 2, also join the **"HISTARFM collection"** Google group with the same account; without it, the collection does not load. HISTARFM covers the contiguous U.S. from January 2009 to October 2021 (seasons 2009–10 to 2020–21) and is licensed CC BY-NC 4.0.
 2. Create an asset folder for the outputs: in the Code Editor's **Assets** tab, click **NEW → Folder** (e.g. `cover_crop_composites`).
@@ -85,11 +87,34 @@ Each asset carries the properties `season` (e.g. `2018-2019`), `season_start_yea
 - Outputs are saved as Earth Engine assets instead of Google Drive files.
 - Not included: the paper's ground-truth data.
 
+## Labeling the Ground Truth (Optional)
+
+This step is optional. `Classification.js` reads its training and testing points directly (see [Running the classification](#running-the-classification)), so if you already have labeled points, skip this step.
+
+`Ground_truth_NDVI.js` helps when you have surveyed fields (roadside tillage transect surveys in the paper) but still need to decide which of the four categories each one belongs to. It charts and exports each field's Landsat 8 NDVI from October to April, and the shape of the curve guides the label:
+
+| Category | NDVI pattern over the season |
+|---|---|
+| 1 Winter hardy | Rises in fall and stays up into spring |
+| 2 Winter kill | Rises in fall, then drops over winter |
+| 3 Spring emergent | Low in fall, rises in spring |
+| 4 No cover | Stays low through fall and spring |
+
+**Input:** field polygons as an Earth Engine table asset with a `Field_id` property and a `Year` property giving the field's season as the year of the fall (e.g. `2016` for October 2016–April 2017). The field data from the paper are not included.
+
+**Steps:** set `FIELDS` and the seasons in the **SETTINGS** block, click **Run**, check the field and image counts and the chart in the **Console**, then start the export from the **Tasks** tab.
+
+**Output:** `ground_truth_ndvi_timeseries.csv` in Google Drive, one row per field and Landsat image date: `date`, `day_of_season` (days since October 1), mean `NDVI` over the field, and `clear_fraction` (the share of the field's pixels that were cloud-free). Dates when less than half of a field was cloud-free are left out (`MIN_CLEAR_FRACTION`).
+
+The script produces NDVI data only, not labels or classifier inputs. Once you have assigned categories, prepare the training and testing points for `Classification.js` as described below, with the category in `cover` and the season in `season_start_year`.
+
+**Data:** Landsat 8 surface reflectance (Collection 2), with clouds, cloud shadows, and snow masked. The original script used Collection 1 without cloud masking, so its NDVI series include cloud-affected dates that this version removes.
+
 ## Running the Classification
 
 `Classification.js` uses the composites from both data preparation scripts. Run those first.
 
-**1. Prepare labeled data.** The ground-truth data from the paper (roadside tillage transect surveys) are not included. Upload your own labeled points as two Earth Engine table assets, one for training and one for testing, with these properties:
+**1. Prepare labeled data.** The ground-truth data from the paper (roadside tillage transect surveys) are not included. Upload your own labeled points as two Earth Engine table assets, one for training and one for testing. The labels can come from any source, such as field surveys or the [optional NDVI step](#labeling-the-ground-truth-optional). The points need these properties:
 
 | Property | Contents |
 |---|---|
@@ -129,7 +154,7 @@ Areas are computed at 30 m (`AREA_SCALE`). The original script used 500 m, which
 
 ## Running the Harmonic Analysis
 
-`Harmonic_analysis_NDVI.js` models each pixel's NDVI over a cover crop season (October to April) as
+`Harmonic analysis NDVI.js` models each pixel's NDVI over a cover crop season (October to April) as
 
 NDVI(*t*) = *b*₀ + *b*₁*t* + Σₖ [*a*ₖ cos(2π*kt*) + *c*ₖ sin(2π*kt*)]
 
