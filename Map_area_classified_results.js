@@ -37,18 +37,28 @@
 
 // ---- SETTINGS ---------------------------------------------------------------
 
+// Which data to use (see "Quick start" in the README):
+//   'author_data'  : the author's composites and labeled training and testing
+//                    data, shared publicly. Set CLASS_FOLDER to the
+//                    OUTPUT_FOLDER used in Classification.js and run. The settings marked
+//                    [from_scratch] are then replaced automatically.
+//   'from_scratch' : your own composites (from the two data preparation
+//                    scripts) and your own labeled points.
+var WORKFLOW = 'author_data';
+var AUTHOR_FOLDER = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL';
+
 // Asset folders: four-class maps from Classification.js (its OUTPUT_FOLDER), and composites from
 // Data_preparation_part1.js and Data_preparation_part2.js (for the map only)
 var CLASS_FOLDER = 'projects/your-cloud-project/assets/cover_crop_maps';
-var COMPOSITE_FOLDER = 'projects/your-cloud-project/assets/cover_crop_composites';
+var COMPOSITE_FOLDER = 'projects/your-cloud-project/assets/cover_crop_composites';   // [from_scratch]
 
 // Seasons, by the year of the fall (2008 = 2008-09)
 var SEASON_START_YEARS = [2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019];
-var HISTARFM_SEASONS = [2009, 2012, 2014, 2017];   // as in Classification.js
+var HISTARFM_SEASONS = [2009, 2012, 2014, 2017];   // [from_scratch] as in Classification.js
 // How the composite assets are named:
 //   'season': <source>_two_composites_<Y>_<Y+1>  (Data preparation scripts in this repository)
 //   'year':   <source>_two_composites_<Y>        (the original composites)
-var COMPOSITE_NAMING = 'season';
+var COMPOSITE_NAMING = 'season';   // [from_scratch]
 var MAP_SEASON = 2019;             // season whose composites are shown on the map
 
 // Optional field polygons to show on the map (e.g. fields with known cover
@@ -59,6 +69,14 @@ var AREA_SCALE = 30;               // m; the original used 500
 var EXPORT_GEOTIFFS = true;
 var EXPORT_CRS = 'EPSG:4326';      // the original used 'EPSG:32617'
 var DRIVE_FOLDER = 'GEE_cover_crop_mapping';
+
+// ---- WORKFLOW PRESET ----------------------------------------------------------
+if (WORKFLOW === 'author_data') {
+  COMPOSITE_FOLDER = AUTHOR_FOLDER;
+  COMPOSITE_NAMING = 'year';
+  HISTARFM_SEASONS = [];
+}
+print('Workflow:', WORKFLOW);
 
 // Maumee River Watershed (USGS Watershed Boundary Dataset)
 var roi = ee.FeatureCollection('USGS/WBD/2017/HUC08')
