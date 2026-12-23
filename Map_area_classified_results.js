@@ -1,107 +1,64 @@
 // =============================================================================
-// Classification.js
+// Map_area_classified_results.js
 //
-// Random forest classification of winter cover crops on corn and soybean
-// fields in the Maumee River Watershed, using the seasonal composites made by
-// Data_preparation_part1.js (part 1) and Data_preparation_part2.js
-// (part 2).
+// Area of each winter cover crop category per season, maps of the classified
+// results, and GeoTIFF exports of the classified maps, from the outputs of
+// Classification.js.
 // Used in: KC, Zhao, Romanko & Khanal (2021), Remote Sensing 13(14), 2689.
 //
-// Classes (property `cover` in the labeled data):
-//   1 = winter hardy     (established in fall, alive in spring)
-//   2 = winter kill      (established in fall only)
-//   3 = spring emergent  (established in spring only)
-//   4 = no cover
+// Classes: 1 = winter hardy, 2 = winter kill, 3 = spring emergent, 4 = no cover
+// (corn and soybean fields only, from the Cropland Data Layer).
 //
-// Steps:
-//   1. Load the labeled training and testing points and, for each point, take
-//      the predictor values from the composite of its season.
-//   2. Train a random forest (500 trees, 2 variables per split) on 8 predictors:
-//      minimum and maximum NDVI, and median SWIR1 and SWIR2, of both composites.
-//   3. Report accuracy on the testing points (error matrix, overall accuracy,
-//      kappa, producer's and user's accuracy) and variable importance.
-//   4. Classify every season and export:
-//      - the four-class map to Earth Engine assets, and
-//      - a cover crop / no cover crop map (1 = classes 1-3, 0 = class 4) to
-//        Google Drive as <Y>_reclassified.tif, the input format used by the
-//        yield analysis in GEE-data_large_scale_yield_modeling.
+// Outputs:
+//   Console: a table and a chart of the share of each category per season,
+//            and the classified maps (with the composites of one season).
+//   Google Drive:
+//     cover_crop_area_by_season.csv   one row per season: area (km2) and share
+//                                     (% of classified corn and soybean area)
+//                                     of each category, and of all cover crops
+//                                     together (classes 1-3)
+//     cover_crop_classes_<Y>_<Y+1>.tif  four-class map per season, 30 m
 //
-// Labeled data (Earth Engine table assets, one for training and one for testing):
-//   Points with properties
-//     cover              class 1-4
-//     season_start_year  year of the fall of the season (2015 = 2015-16)
-//   With SAMPLE_FROM_COMPOSITES = false, the tables must instead already hold
-//   the predictor values (as in the original script). Those values are only
-//   valid for the composites they were sampled from.
-//
-// How to run:
-//   1. Run both data preparation scripts first.
-//   2. Edit the SETTINGS block, then click Run. Check the Console.
-//   3. Open the Tasks tab and click Run on each export.
+// How to run: run Classification.js first (its asset exports), edit
+// SETTINGS, click Run, then start the exports from the Tasks tab.
 //
 // Changes from the original script:
-//   - Composites loaded in a loop, from part 1 or part 2 depending on the season.
-//   - Predictor values sampled from the composites at the labeled points
-//     (optional), so new composites and new labeled data can be used.
-//   - Variable importance chart displayed (the original built it but did not
-//     print it); producer's and user's accuracy and out-of-bag error added.
-//   - All seasons classified and exported (the original exports were commented
-//     out), plus the binary map used by the yield analysis.
+//   - All seasons in a loop. The original computed one season at a time (its
+//     loop passed image names as text and was commented out), returned only
+//     the no-cover share, and printed it under the label "2008" for 2019.
+//   - The area, share and total of every category are reported and exported.
+//   - Areas computed at 30 m (the original used 500 m, which approximates
+//     the area of small fields); see AREA_SCALE.
+//   - GeoTIFFs exported in EPSG:4326 by default, the same projection as the
+//     yield analysis in GEE-data_large_scale_yield_modeling (the original
+//     used UTM zone 17N, EPSG:32617; see EXPORT_CRS).
+//   - Public watershed boundary (USGS WBD) instead of a private asset.
 // =============================================================================
 
 // ---- SETTINGS ---------------------------------------------------------------
 
-// Asset folder with the composites from parts 1 and 2
+// Asset folders: four-class maps from Classification.js (its OUTPUT_FOLDER), and composites from
+// Data_preparation_part1.js and Data_preparation_part2.js (for the map only)
+var CLASS_FOLDER = 'projects/your-cloud-project/assets/cover_crop_maps';
 var COMPOSITE_FOLDER = 'projects/your-cloud-project/assets/cover_crop_composites';
 
+// Seasons, by the year of the fall (2008 = 2008-09)
+var SEASON_START_YEARS = [2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019];
+var HISTARFM_SEASONS = [2009, 2012, 2014, 2017];   // as in Classification.js
 // How the composite assets are named:
 //   'season': <source>_two_composites_<Y>_<Y+1>  (Data preparation scripts in this repository)
 //   'year':   <source>_two_composites_<Y>        (the original composites)
 var COMPOSITE_NAMING = 'season';
+var MAP_SEASON = 2019;             // season whose composites are shown on the map
 
-// Seasons to classify, by the year of the fall (2008 = 2008-09)
-var SEASON_START_YEARS = [2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019];
+// Optional field polygons to show on the map (e.g. fields with known cover
+// crop status); leave empty to skip
+var FIELDS = '';
 
-// Seasons that use the HISTARFM composites (part 2) instead of Landsat (part 1)
-var HISTARFM_SEASONS = [2009, 2012, 2014, 2017];
-
-// Labeled points (see header)
-var TRAINING_DATA = 'projects/your-cloud-project/assets/cover_crop_training';
-var TESTING_DATA  = 'projects/your-cloud-project/assets/cover_crop_testing';
-// true:  sample predictor values from the composites at each point's location
-//        (points need a geometry and a season_start_year property)
-// false: use the predictor values already stored in the tables (as in the
-//        original script; valid only with the composites they came from)
-var SAMPLE_FROM_COMPOSITES = true;
-
-// Predictors and random forest settings from the original script
-var PREDICTORS = ['ndvi_max', 'ndvi_min', 'ndvi_min_1', 'ndvi_max_1',
-                  'SWIR1_median', 'SWIR1_median_1', 'SWIR2_median', 'SWIR2_median_1'];
-var NUMBER_OF_TREES = 500;
-var VARIABLES_PER_SPLIT = 2;
-var RANDOM_SEED = 0;
-
-// Tree size. The original grew every tree to full depth (MIN_LEAF_POPULATION = 1,
-// no MAX_NODES). With tens of thousands of training points, 500 full-depth trees
-// are too large for Earth Engine ("Computed value is too large"), even in
-// exports. Requiring at least MIN_LEAF_POPULATION training points per leaf keeps
-// the trees smaller and usually changes accuracy very little. If the model is
-// still too large, raise it (e.g. 10 or 20) or set MAX_NODES (e.g. 500).
-var MIN_LEAF_POPULATION = 5;       // original: 1
-var MAX_NODES = null;              // original: null (no limit)
-var SHOW_RESULTS_IN_CONSOLE = true;
-
-// Variable importance and the out-of-bag error come from Classifier.explain(),
-// which describes every tree and fails ("Computed value is too large") for
-// large full-depth models, even in exports. Set false to skip them; the
-// accuracy assessment and maps do not need them.
-var COMPUTE_IMPORTANCE = true;
-
-// Outputs
-var OUTPUT_FOLDER = 'projects/your-cloud-project/assets/cover_crop_maps';  // assets
-var DRIVE_FOLDER = 'GEE_cover_crop_mapping';                               // binary maps
-var EXPORT_CLASS_MAPS_TO_ASSETS = true;    // read by Map_area_classified_results.js
-var EXPORT_BINARY_MAPS_TO_DRIVE = true;    // <Y>_reclassified.tif for the yield analysis
+var AREA_SCALE = 30;               // m; the original used 500
+var EXPORT_GEOTIFFS = true;
+var EXPORT_CRS = 'EPSG:4326';      // the original used 'EPSG:32617'
+var DRIVE_FOLDER = 'GEE_cover_crop_mapping';
 
 // Maumee River Watershed (USGS Watershed Boundary Dataset)
 var roi = ee.FeatureCollection('USGS/WBD/2017/HUC08')
@@ -111,188 +68,120 @@ var roi = ee.FeatureCollection('USGS/WBD/2017/HUC08')
   ]));
 
 var CLASS_VALUES = [1, 2, 3, 4];
+var CLASS_KEYS   = ['winter_hardy', 'winter_kill', 'spring_emergent', 'no_cover'];
 var CLASS_NAMES  = ['Winter hardy', 'Winter kill', 'Spring emergent', 'No cover'];
 var PALETTE      = ['1FA418', 'F3EF0C', '0C19F3', 'F90B0B'];  // green, yellow, blue, red
 
-// ---- COMPOSITES -------------------------------------------------------------
+// ---- AREA PER CATEGORY ------------------------------------------------------
 
-function compositeName(source, year) {
-  return COMPOSITE_FOLDER + '/' + source + '_two_composites_' + year +
-         (COMPOSITE_NAMING === 'season' ? '_' + (year + 1) : '');
+function classified(year) {
+  return ee.Image(CLASS_FOLDER + '/cover_crop_classes_' + year + '_' + (year + 1))
+    .select(0).clip(roi);
 }
 
-function compositeFor(year) {
-  var source = HISTARFM_SEASONS.indexOf(year) !== -1 ? 'HISTARFM' : 'Landsat';
-  return ee.Image(compositeName(source, year)).select(PREDICTORS);
-}
-
-// ---- LABELED DATA -----------------------------------------------------------
-
-// Predictor values at the labeled points. Points without a value for every
-// predictor (masked pixels, or tables missing a predictor column) are dropped.
-function samplePoints(points) {
-  if (!SAMPLE_FROM_COMPOSITES) {
-    return points.filter(ee.Filter.notNull(PREDICTORS.concat(['cover'])));
-  }
-  // Each point is sampled from the composite of its own season only
-  return ee.FeatureCollection(SEASON_START_YEARS.map(function(year) {
-    return compositeFor(year).sampleRegions({
-      collection: points.filter(ee.Filter.eq('season_start_year', year)),
-      properties: ['cover', 'season_start_year'],
-      scale: 30,
-      tileScale: 4
-    });
-  })).flatten().filter(ee.Filter.notNull(PREDICTORS));
-}
-
-// What the labeled tables contain, to check they fit the chosen mode
-function describe(label, points) {
-  var first = ee.Feature(points.first());
-  print(label + ': properties of the first point', first.propertyNames());
-  print(label + ': first point has a location', ee.Algorithms.IsEqual(first.geometry(), null).not());
-  print(label + ': points with season_start_year',
-        points.filter(ee.Filter.notNull(['season_start_year'])).size());
-}
-
-var trainingPoints = ee.FeatureCollection(TRAINING_DATA);
-var testingPoints  = ee.FeatureCollection(TESTING_DATA);
-var training = samplePoints(trainingPoints);
-var testing  = samplePoints(testingPoints);
-
-if (SAMPLE_FROM_COMPOSITES) {
-  // Sampling needs point locations and a season for every point
-  describe('Training data', trainingPoints);
-  describe('Testing data', testingPoints);
-}
-if (TRAINING_DATA === TESTING_DATA) {
-  print('WARNING: TRAINING_DATA and TESTING_DATA are the same table, so the accuracy is not an independent test.');
-}
-
-print('Training points:', trainingPoints.size(), 'with predictor values:', training.size());
-print('Testing points:',  testingPoints.size(),  'with predictor values:', testing.size());
-print('Training points per class:', training.aggregate_histogram('cover'));
-print('(Points on pixels that are not corn or soybean, or outside the seasons listed, are dropped.)');
-
-// ---- TRAIN ------------------------------------------------------------------
-
-var rfParams = {
-  numberOfTrees: NUMBER_OF_TREES,
-  variablesPerSplit: VARIABLES_PER_SPLIT,
-  minLeafPopulation: MIN_LEAF_POPULATION,
-  seed: RANDOM_SEED
-};
-if (MAX_NODES) rfParams.maxNodes = MAX_NODES;
-
-var classifier = ee.Classifier.smileRandomForest(rfParams)
-  .train({features: training, classProperty: 'cover', inputProperties: PREDICTORS});
-
-// ---- ACCURACY ---------------------------------------------------------------
-
-var validated = testing.classify(classifier);
-var errorMatrix = validated.errorMatrix('cover', 'classification', CLASS_VALUES);
-
-if (SHOW_RESULTS_IN_CONSOLE) {
-  print('Classes (rows = reference, columns = predicted):', CLASS_NAMES);
-  print('Validation error matrix:', errorMatrix);
-  print('Validation overall accuracy:', errorMatrix.accuracy());
-  print('Kappa:', errorMatrix.kappa());
-  print("Producer's accuracy (per class):", errorMatrix.producersAccuracy());
-  print("User's accuracy (per class):", errorMatrix.consumersAccuracy());
-} else {
-  print('Console results are off (SHOW_RESULTS_IN_CONSOLE = false). Run the exports in the',
-        'Tasks tab: cover_crop_accuracy holds the accuracy assessment.');
-}
-
-// Variable importance and out-of-bag error (optional; see COMPUTE_IMPORTANCE)
-if (COMPUTE_IMPORTANCE) {
-  var explain = ee.Dictionary(classifier.explain());
-  var importance = ee.Feature(null, ee.Dictionary(explain.get('importance')))
-    .set('oob_error', explain.get('outOfBagErrorEstimate'));
-  if (SHOW_RESULTS_IN_CONSOLE) {
-    print('Out-of-bag error estimate:', explain.get('outOfBagErrorEstimate'));
-    print(ui.Chart.feature.byProperty(ee.Feature(null, ee.Dictionary(explain.get('importance'))))
-      .setChartType('ColumnChart')
-      .setOptions({title: 'Random forest variable importance', legend: {position: 'none'},
-                   hAxis: {title: 'Predictor'}, vAxis: {title: 'Importance'}}));
-  }
-  Export.table.toDrive({
-    collection: ee.FeatureCollection([importance]),
-    description: 'cover_crop_variable_importance',
-    folder: DRIVE_FOLDER,
-    fileFormat: 'CSV'
+// Area (km2) and share (%) of each category, and of all cover crops, in one season
+function seasonAreas(year) {
+  var sums = ee.Image.pixelArea().divide(1e6).addBands(classified(year)).reduceRegion({
+    reducer: ee.Reducer.sum().group({groupField: 1, groupName: 'class'}),
+    geometry: roi.geometry(),
+    scale: AREA_SCALE,
+    maxPixels: 1e13,
+    tileScale: 4
   });
+  // {"1": area, "2": area, ...}; a category absent from the map gets 0
+  var byClass = ee.Dictionary(ee.List(sums.get('groups')).iterate(function(group, acc) {
+    group = ee.Dictionary(group);
+    return ee.Dictionary(acc).set(ee.Number(group.get('class')).format('%d'), group.get('sum'));
+  }, ee.Dictionary({})));
+
+  var areas = CLASS_VALUES.map(function(c) { return ee.Number(byClass.get(String(c), 0)); });
+  var total = areas[0].add(areas[1]).add(areas[2]).add(areas[3]);
+  var cover = areas[0].add(areas[1]).add(areas[2]);
+
+  var props = {
+    season: year + '-' + (year + 1),
+    season_start_year: year,
+    total_area_km2: total,
+    cover_crop_area_km2: cover,
+    pct_cover_crop: cover.divide(total).multiply(100)
+  };
+  CLASS_KEYS.forEach(function(key, i) {
+    props['area_km2_' + key] = areas[i];
+    props['pct_' + key] = areas[i].divide(total).multiply(100);
+  });
+  return ee.Feature(null, props);
 }
 
-// Validation table and accuracy summary
-Export.table.toDrive({
-  collection: validated,
-  description: 'cover_crop_validation_points',
-  folder: DRIVE_FOLDER,
-  fileFormat: 'CSV'
-});
-Export.table.toDrive({
-  collection: ee.FeatureCollection([ee.Feature(null, {
-    error_matrix: errorMatrix.array().toList(),
-    overall_accuracy: errorMatrix.accuracy(),
-    kappa: errorMatrix.kappa(),
-    producers_accuracy: errorMatrix.producersAccuracy().toList(),
-    users_accuracy: errorMatrix.consumersAccuracy().toList(),
-    n_training: training.size(),
-    n_testing: testing.size()
-  })]),
-  description: 'cover_crop_accuracy',
-  folder: DRIVE_FOLDER,
-  fileFormat: 'CSV'
-});
+var areaTable = ee.FeatureCollection(SEASON_START_YEARS.map(seasonAreas));
 
-// ---- CLASSIFY AND EXPORT ----------------------------------------------------
+var columns = ['season', 'total_area_km2', 'cover_crop_area_km2', 'pct_cover_crop'];
+CLASS_KEYS.forEach(function(key) { columns.push('area_km2_' + key); });
+CLASS_KEYS.forEach(function(key) { columns.push('pct_' + key); });
 
-function classify(year) {
-  return compositeFor(year).classify(classifier).rename('cover_class').toByte()
-    .set({season: year + '-' + (year + 1), season_start_year: year,
-          source: HISTARFM_SEASONS.indexOf(year) !== -1 ? 'HISTARFM' : 'Landsat'});
-}
+print('Area of each category per season (km2 and % of classified corn and soybean area):',
+      areaTable.select(columns));
 
-var previewYear = SEASON_START_YEARS[SEASON_START_YEARS.length - 1];
+print(ui.Chart.feature.byFeature(areaTable, 'season',
+        CLASS_KEYS.map(function(key) { return 'pct_' + key; }))
+  .setChartType('ColumnChart')
+  .setSeriesNames(CLASS_NAMES)
+  .setOptions({title: 'Winter cover on corn and soybean fields, Maumee River Watershed',
+               isStacked: 'percent', colors: PALETTE.map(function(c) { return '#' + c; }),
+               hAxis: {title: 'Season'}, vAxis: {title: 'Share of area'}}));
+
+// ---- MAPS -------------------------------------------------------------------
+
+var compositeSource = HISTARFM_SEASONS.indexOf(MAP_SEASON) !== -1 ? 'HISTARFM' : 'Landsat';
+var composite = ee.Image(COMPOSITE_FOLDER + '/' + compositeSource + '_two_composites_' + MAP_SEASON +
+                         (COMPOSITE_NAMING === 'season' ? '_' + (MAP_SEASON + 1) : ''));
 Map.centerObject(roi, 8);
-if (SHOW_RESULTS_IN_CONSOLE) {
-  Map.addLayer(classify(previewYear), {min: 1, max: 4, palette: PALETTE},
-               'Cover crop classes ' + previewYear + '-' + (previewYear + 1));
-}
-Map.addLayer(ee.Image().byte().paint(roi, 1, 2), {palette: '000000'}, 'Maumee River Watershed');
-
-if (COMPOSITE_FOLDER.indexOf('your-cloud-project') !== -1 ||
-    OUTPUT_FOLDER.indexOf('your-cloud-project') !== -1) {
-  print('Set the asset paths in the SETTINGS block before running.');
-}
+Map.addLayer(composite, {bands: ['Red_median', 'Green_median', 'Blue_median'],
+                         min: 0.03, max: 0.18, gamma: [1.2, 2, 1.2]},
+             MAP_SEASON + ' Oct-Dec composite', false);
+Map.addLayer(composite, {bands: ['Red_median_1', 'Green_median_1', 'Blue_median_1'],
+                         min: 0.03, max: 0.18, gamma: [1.2, 2, 1.2]},
+             (MAP_SEASON + 1) + ' Jan-Apr composite', false);
 
 SEASON_START_YEARS.forEach(function(year) {
-  var classes = classify(year);
+  Map.addLayer(classified(year), {min: 1, max: 4, palette: PALETTE},
+               'Classified ' + year + '-' + (year + 1), year === MAP_SEASON);
+});
+Map.addLayer(ee.Image().byte().paint(roi, 1, 2), {palette: '000000'}, 'Maumee River Watershed');
+if (FIELDS) Map.addLayer(ee.FeatureCollection(FIELDS), {color: 'white'}, 'Fields', false);
 
-  if (EXPORT_CLASS_MAPS_TO_ASSETS) {
-    var name = 'cover_crop_classes_' + year + '_' + (year + 1);
-    Export.image.toAsset({
-      image: classes,
-      description: name,
-      assetId: OUTPUT_FOLDER + '/' + name,
-      region: roi.geometry().bounds(),
-      scale: 30,
-      crs: 'EPSG:4326',
-      pyramidingPolicy: {'.default': 'mode'},
-      maxPixels: 1e13
-    });
-  }
+// Legend
+var legend = ui.Panel({style: {position: 'bottom-left', padding: '8px'}});
+legend.add(ui.Label('Winter cover', {fontWeight: 'bold'}));
+CLASS_NAMES.forEach(function(name, i) {
+  legend.add(ui.Panel([
+    ui.Label('', {backgroundColor: '#' + PALETTE[i], padding: '8px', margin: '2px 6px 2px 0'}),
+    ui.Label(name, {margin: '2px 0'})
+  ], ui.Panel.Layout.flow('horizontal')));
+});
+Map.add(legend);
 
-  if (EXPORT_BINARY_MAPS_TO_DRIVE) {
-    // 1 = cover crop (classes 1-3), 0 = no cover (class 4); labeled by the fall year
+// ---- EXPORTS ----------------------------------------------------------------
+// These create tasks in the Tasks tab. Click Run on each one to start it.
+
+Export.table.toDrive({
+  collection: areaTable,
+  description: 'cover_crop_area_by_season',
+  folder: DRIVE_FOLDER,
+  fileFormat: 'CSV',
+  selectors: ['season_start_year'].concat(columns)
+});
+
+if (EXPORT_GEOTIFFS) {
+  SEASON_START_YEARS.forEach(function(year) {
     Export.image.toDrive({
-      image: classes.lt(4).rename('cover').toByte(),
-      description: year + '_reclassified',
+      image: classified(year).toByte(),
+      description: 'cover_crop_classes_' + year + '_' + (year + 1),
       folder: DRIVE_FOLDER,
       region: roi.geometry().bounds(),
       scale: 30,
-      crs: 'EPSG:4326',
+      crs: EXPORT_CRS,
+      fileFormat: 'GeoTIFF',
       maxPixels: 1e13
     });
-  }
-});
+  });
+}
