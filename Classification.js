@@ -88,6 +88,12 @@ var MIN_LEAF_POPULATION = 1;       // original: 1
 var MAX_NODES = null;              // original: null (no limit)
 var SHOW_RESULTS_IN_CONSOLE = false;
 
+// Variable importance and the out-of-bag error come from Classifier.explain(),
+// which describes every tree and fails ("Computed value is too large") for
+// large full-depth models, even in exports. Set false to skip them; the
+// accuracy assessment and maps do not need them.
+var COMPUTE_IMPORTANCE = false;
+
 // Outputs
 var OUTPUT_FOLDER = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL';  // assets
 var DRIVE_FOLDER = 'GEE_cover_crop_mapping';                               // binary maps
@@ -175,28 +181,39 @@ var classifier = ee.Classifier.smileRandomForest(rfParams)
 
 // ---- ACCURACY ---------------------------------------------------------------
 
-var explain = ee.Dictionary(classifier.explain());
 var validated = testing.classify(classifier);
 var errorMatrix = validated.errorMatrix('cover', 'classification', CLASS_VALUES);
-var importance = ee.Feature(null, ee.Dictionary(explain.get('importance')));
 
 if (SHOW_RESULTS_IN_CONSOLE) {
-  print('Out-of-bag error estimate:', explain.get('outOfBagErrorEstimate'));
-  print('Training (resubstitution) accuracy, not an independent test:',
-        classifier.confusionMatrix().accuracy());
   print('Classes (rows = reference, columns = predicted):', CLASS_NAMES);
   print('Validation error matrix:', errorMatrix);
   print('Validation overall accuracy:', errorMatrix.accuracy());
   print('Kappa:', errorMatrix.kappa());
   print("Producer's accuracy (per class):", errorMatrix.producersAccuracy());
   print("User's accuracy (per class):", errorMatrix.consumersAccuracy());
-  print(ui.Chart.feature.byProperty(importance)
-    .setChartType('ColumnChart')
-    .setOptions({title: 'Random forest variable importance', legend: {position: 'none'},
-                 hAxis: {title: 'Predictor'}, vAxis: {title: 'Importance'}}));
 } else {
   print('Console results are off (SHOW_RESULTS_IN_CONSOLE = false). Run the exports in the',
-        'Tasks tab: cover_crop_accuracy and cover_crop_variable_importance hold the results.');
+        'Tasks tab: cover_crop_accuracy holds the accuracy assessment.');
+}
+
+// Variable importance and out-of-bag error (optional; see COMPUTE_IMPORTANCE)
+if (COMPUTE_IMPORTANCE) {
+  var explain = ee.Dictionary(classifier.explain());
+  var importance = ee.Feature(null, ee.Dictionary(explain.get('importance')))
+    .set('oob_error', explain.get('outOfBagErrorEstimate'));
+  if (SHOW_RESULTS_IN_CONSOLE) {
+    print('Out-of-bag error estimate:', explain.get('outOfBagErrorEstimate'));
+    print(ui.Chart.feature.byProperty(ee.Feature(null, ee.Dictionary(explain.get('importance'))))
+      .setChartType('ColumnChart')
+      .setOptions({title: 'Random forest variable importance', legend: {position: 'none'},
+                   hAxis: {title: 'Predictor'}, vAxis: {title: 'Importance'}}));
+  }
+  Export.table.toDrive({
+    collection: ee.FeatureCollection([importance]),
+    description: 'cover_crop_variable_importance',
+    folder: DRIVE_FOLDER,
+    fileFormat: 'CSV'
+  });
 }
 
 // Validation table and accuracy summary
@@ -213,15 +230,10 @@ Export.table.toDrive({
     kappa: errorMatrix.kappa(),
     producers_accuracy: errorMatrix.producersAccuracy().toList(),
     users_accuracy: errorMatrix.consumersAccuracy().toList(),
-    oob_error: explain.get('outOfBagErrorEstimate')
+    n_training: training.size(),
+    n_testing: testing.size()
   })]),
   description: 'cover_crop_accuracy',
-  folder: DRIVE_FOLDER,
-  fileFormat: 'CSV'
-});
-Export.table.toDrive({
-  collection: ee.FeatureCollection([importance]),
-  description: 'cover_crop_variable_importance',
   folder: DRIVE_FOLDER,
   fileFormat: 'CSV'
 });
