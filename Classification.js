@@ -61,9 +61,14 @@ var SEASON_START_YEARS = [2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 
 var HISTARFM_SEASONS = [];
 
 // Labeled points (see header)
-var TRAINING_DATA = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL/testGEE_extended';
+var TRAINING_DATA = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL/trainGEE_extended';
 var TESTING_DATA  = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL/testGEE_extended';
-var SAMPLE_FROM_COMPOSITES = true;
+
+// true:  sample predictor values from the composites at each point's location
+//        (points need a geometry and a season_start_year property)
+// false: use the predictor values already stored in the tables (as in the
+//        original script; valid only with the composites they came from)
+var SAMPLE_FROM_COMPOSITES = false;
 
 // Predictors and random forest settings from the original script
 var PREDICTORS = ['ndvi_max', 'ndvi_min', 'ndvi_min_1', 'ndvi_max_1',
@@ -72,8 +77,19 @@ var NUMBER_OF_TREES = 500;
 var VARIABLES_PER_SPLIT = 2;
 var RANDOM_SEED = 0;
 
+// Tree size. The original grew every tree to full depth (MIN_LEAF_POPULATION = 1,
+// no MAX_NODES). With many training points, 500 such trees can be too large for
+// the Console ("Computed value is too large"). Two options:
+//   1. Keep the original model and set SHOW_RESULTS_IN_CONSOLE = false: results
+//      then come only from the exports (Tasks tab), which have higher limits.
+//   2. Limit tree size, e.g. MIN_LEAF_POPULATION = 5 or MAX_NODES = 500, which
+//      shrinks the model a lot and usually changes accuracy very little.
+var MIN_LEAF_POPULATION = 1;       // original: 1
+var MAX_NODES = null;              // original: null (no limit)
+var SHOW_RESULTS_IN_CONSOLE = false;
+
 // Outputs
-var OUTPUT_FOLDER = 'projects/your-cloud-project/assets/cover_crop_maps';  // assets
+var OUTPUT_FOLDER = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL';  // assets
 var DRIVE_FOLDER = 'GEE_cover_crop_mapping';                               // binary maps
 var EXPORT_CLASS_MAPS_TO_ASSETS = true;
 var EXPORT_BINARY_MAPS_TO_DRIVE = true;
@@ -99,34 +115,45 @@ function compositeFor(year) {
 
 // ---- LABELED DATA -----------------------------------------------------------
 
-// Predictor values at the labeled points, from the composite of each point's season
+// Predictor values at the labeled points. Points without a value for every
+// predictor (masked pixels, or tables missing a predictor column) are dropped.
 function samplePoints(points) {
-  if (!SAMPLE_FROM_COMPOSITES) return points;
-  
-  // Check if the property 'season_start_year' exists in the points
-  var hasSeasonProperty = ee.Feature(points.first()).propertyNames().contains('season_start_year');
-
+  if (!SAMPLE_FROM_COMPOSITES) {
+    return points.filter(ee.Filter.notNull(PREDICTORS.concat(['cover'])));
+  }
+  // Each point is sampled from the composite of its own season only
   return ee.FeatureCollection(SEASON_START_YEARS.map(function(year) {
-    // If property exists, filter by year. Otherwise, use all points for every year.
-    var pointsToSample = ee.Algorithms.If(
-      hasSeasonProperty,
-      points.filter(ee.Filter.eq('season_start_year', year)),
-      points
-    );
-    
     return compositeFor(year).sampleRegions({
-      collection: ee.FeatureCollection(pointsToSample),
+      collection: points.filter(ee.Filter.eq('season_start_year', year)),
       properties: ['cover', 'season_start_year'],
       scale: 30,
       tileScale: 4
     });
-  })).flatten().filter(ee.Filter.notNull(PREDICTORS)); // Remove masked pixels
+  })).flatten().filter(ee.Filter.notNull(PREDICTORS));
+}
+
+// What the labeled tables contain, to check they fit the chosen mode
+function describe(label, points) {
+  var first = ee.Feature(points.first());
+  print(label + ': properties of the first point', first.propertyNames());
+  print(label + ': first point has a location', ee.Algorithms.IsEqual(first.geometry(), null).not());
+  print(label + ': points with season_start_year',
+        points.filter(ee.Filter.notNull(['season_start_year'])).size());
 }
 
 var trainingPoints = ee.FeatureCollection(TRAINING_DATA);
 var testingPoints  = ee.FeatureCollection(TESTING_DATA);
 var training = samplePoints(trainingPoints);
 var testing  = samplePoints(testingPoints);
+
+if (SAMPLE_FROM_COMPOSITES) {
+  // Sampling needs point locations and a season for every point
+  describe('Training data', trainingPoints);
+  describe('Testing data', testingPoints);
+}
+if (TRAINING_DATA === TESTING_DATA) {
+  print('WARNING: TRAINING_DATA and TESTING_DATA are the same table, so the accuracy is not an independent test.');
+}
 
 print('Training points:', trainingPoints.size(), 'with predictor values:', training.size());
 print('Testing points:',  testingPoints.size(),  'with predictor values:', testing.size());
@@ -135,35 +162,42 @@ print('(Points on pixels that are not corn or soybean, or outside the seasons li
 
 // ---- TRAIN ------------------------------------------------------------------
 
-var classifier = ee.Classifier.smileRandomForest({
-    numberOfTrees: NUMBER_OF_TREES,
-    variablesPerSplit: VARIABLES_PER_SPLIT,
-    seed: RANDOM_SEED
-  })
+var rfParams = {
+  numberOfTrees: NUMBER_OF_TREES,
+  variablesPerSplit: VARIABLES_PER_SPLIT,
+  minLeafPopulation: MIN_LEAF_POPULATION,
+  seed: RANDOM_SEED
+};
+if (MAX_NODES) rfParams.maxNodes = MAX_NODES;
+
+var classifier = ee.Classifier.smileRandomForest(rfParams)
   .train({features: training, classProperty: 'cover', inputProperties: PREDICTORS});
 
 // ---- ACCURACY ---------------------------------------------------------------
 
 var explain = ee.Dictionary(classifier.explain());
-print('Out-of-bag error estimate:', explain.get('outOfBagErrorEstimate'));
-print('Training (resubstitution) accuracy, not an independent test:',
-      classifier.confusionMatrix().accuracy());
-
 var validated = testing.classify(classifier);
 var errorMatrix = validated.errorMatrix('cover', 'classification', CLASS_VALUES);
-print('Classes (rows = reference, columns = predicted):', CLASS_NAMES);
-print('Validation error matrix:', errorMatrix);
-print('Validation overall accuracy:', errorMatrix.accuracy());
-print('Kappa:', errorMatrix.kappa());
-print("Producer's accuracy (per class):", errorMatrix.producersAccuracy());
-print("User's accuracy (per class):", errorMatrix.consumersAccuracy());
-
-// Variable importance
 var importance = ee.Feature(null, ee.Dictionary(explain.get('importance')));
-print(ui.Chart.feature.byProperty(importance)
-  .setChartType('ColumnChart')
-  .setOptions({title: 'Random forest variable importance', legend: {position: 'none'},
-               hAxis: {title: 'Predictor'}, vAxis: {title: 'Importance'}}));
+
+if (SHOW_RESULTS_IN_CONSOLE) {
+  print('Out-of-bag error estimate:', explain.get('outOfBagErrorEstimate'));
+  print('Training (resubstitution) accuracy, not an independent test:',
+        classifier.confusionMatrix().accuracy());
+  print('Classes (rows = reference, columns = predicted):', CLASS_NAMES);
+  print('Validation error matrix:', errorMatrix);
+  print('Validation overall accuracy:', errorMatrix.accuracy());
+  print('Kappa:', errorMatrix.kappa());
+  print("Producer's accuracy (per class):", errorMatrix.producersAccuracy());
+  print("User's accuracy (per class):", errorMatrix.consumersAccuracy());
+  print(ui.Chart.feature.byProperty(importance)
+    .setChartType('ColumnChart')
+    .setOptions({title: 'Random forest variable importance', legend: {position: 'none'},
+                 hAxis: {title: 'Predictor'}, vAxis: {title: 'Importance'}}));
+} else {
+  print('Console results are off (SHOW_RESULTS_IN_CONSOLE = false). Run the exports in the',
+        'Tasks tab: cover_crop_accuracy and cover_crop_variable_importance hold the results.');
+}
 
 // Validation table and accuracy summary
 Export.table.toDrive({
@@ -185,6 +219,12 @@ Export.table.toDrive({
   folder: DRIVE_FOLDER,
   fileFormat: 'CSV'
 });
+Export.table.toDrive({
+  collection: ee.FeatureCollection([importance]),
+  description: 'cover_crop_variable_importance',
+  folder: DRIVE_FOLDER,
+  fileFormat: 'CSV'
+});
 
 // ---- CLASSIFY AND EXPORT ----------------------------------------------------
 
@@ -196,8 +236,10 @@ function classify(year) {
 
 var previewYear = SEASON_START_YEARS[SEASON_START_YEARS.length - 1];
 Map.centerObject(roi, 8);
-Map.addLayer(classify(previewYear), {min: 1, max: 4, palette: PALETTE},
-             'Cover crop classes ' + previewYear + '-' + (previewYear + 1));
+if (SHOW_RESULTS_IN_CONSOLE) {
+  Map.addLayer(classify(previewYear), {min: 1, max: 4, palette: PALETTE},
+               'Cover crop classes ' + previewYear + '-' + (previewYear + 1));
+}
 Map.addLayer(ee.Image().byte().paint(roi, 1, 2), {palette: '000000'}, 'Maumee River Watershed');
 
 if (COMPOSITE_FOLDER.indexOf('your-cloud-project') !== -1 ||
