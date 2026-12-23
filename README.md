@@ -21,6 +21,48 @@ The paper mapped winter cover crops across the watershed for the 2008–09 to 20
 
 The resulting cover crop maps were later used to assess the yield and water quality effects of cover crops; see [GEE-data_large_scale_yield_modeling](https://github.com/KushalKC1094/GEE-data_large_scale_yield_modeling).
 
+## Quick Start
+
+There are two ways to run the workflow. Both run entirely in the [Google Earth Engine Code Editor](https://code.earthengine.google.com/) and need only a free Earth Engine account (registered with a Google Cloud project, free for noncommercial research). Nothing needs to be installed.
+
+| | **Path A: use the author's data** | **Path B: run from scratch** |
+|---|---|---|
+| **Use when** | You want the classification, maps, and area statistics without preparing any data. | You want to build everything yourself, for example with new seasons, a new study area, or updated imagery. |
+| **You need** | An Earth Engine account. | An Earth Engine account, **your own ground-truth points** (the only data not available publicly), and access to HISTARFM for part 2. |
+| **Scripts to run** | `Classification.js`, then `Map_area_classified_results.js` | `Data preparation part1.js`, `Data preparation part2.js`, then `Classification.js` and `Map_area_classified_results.js` |
+| **Setting** | `WORKFLOW = 'author_data'` (the default) | `WORKFLOW = 'from_scratch'` |
+
+The author's data are shared publicly in the Earth Engine folder `users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL`:
+
+| Asset | Contents |
+|---|---|
+| `Landsat_two_composites_2008` … `Landsat_two_composites_2019` | Seasonal composites used in the paper, one per season (2008 = 2008–09). |
+| `trainGEE_extended` | Training points (38,632), with their class (`cover`) and predictor values sampled from the composites above. |
+| `testGEE_extended` | Testing points (30,124), in the same format. |
+
+### Path A: use the author's data
+
+1. **Create an asset folder for your results.** In the Code Editor's **Assets** tab, click **NEW → Folder** (e.g. `cover_crop_maps`). Its path looks like `projects/your-cloud-project/assets/cover_crop_maps`.
+2. **Classify.** Open `Classification.js` in a new script. Leave `WORKFLOW = 'author_data'`, set `OUTPUT_FOLDER` to your folder, and click **Run**. In the **Tasks** tab, run:
+   - `cover_crop_accuracy` and `cover_crop_validation_points`: the accuracy assessment (CSV files in Google Drive).
+   - the 12 `cover_crop_classes_<Y>_<Y+1>` tasks: the four-class maps, saved to your asset folder.
+   - optionally, the 12 `<Y>_reclassified` tasks: cover crop / no cover maps for the yield analysis.
+3. **Wait for the map tasks to finish**, then open `Map_area_classified_results.js`. Leave `WORKFLOW = 'author_data'`, set `CLASS_FOLDER` to the same folder as `OUTPUT_FOLDER`, and click **Run**. The Console shows the area of each category per season and the maps; the **Tasks** tab exports the area table and GeoTIFFs.
+
+The author's training and testing tables already contain predictor values sampled from the author's composites, so they only work with those composites. `WORKFLOW = 'author_data'` sets this up automatically; do not combine the author's tables with composites you make yourself.
+
+### Path B: run from scratch
+
+1. **Prepare the composites.** Run `Data preparation part1.js` (Landsat) and `Data preparation part2.js` (HISTARFM) and their export tasks. See [Running the data preparation](#running-the-data-preparation).
+2. **Prepare your ground truth.** Upload your labeled points as two Earth Engine table assets, one for training and one for testing, each point with a location, its class in `cover` (1–4), and its season in `season_start_year`. `Ground_truth_NDVI.js` can help assign classes to surveyed fields ([optional](#labeling-the-ground-truth-optional)).
+3. **Classify.** In `Classification.js`, set `WORKFLOW = 'from_scratch'`, then set `COMPOSITE_FOLDER`, `TRAINING_DATA`, `TESTING_DATA`, and `OUTPUT_FOLDER`. Run it and its export tasks. See [Running the classification](#running-the-classification).
+4. **Summarize.** In `Map_area_classified_results.js`, set `WORKFLOW = 'from_scratch'` and the folders. See [Area and maps](#area-and-maps).
+
+### What to expect
+
+- **Results differ slightly from the paper.** Earth Engine can no longer run the paper's random forest with full-depth trees on this many points, so the trees are now limited (see [Model size](#running-the-classification)). Path B also uses newer Landsat data (Collection 2). The paper's own maps remain the reference for its reported figures.
+- **Exports take time.** Each map covers the whole watershed at 30 m; expect minutes to hours per task. Results appear in the Tasks tab when done.
+
 ## Overview
 
 The repository includes scripts and workflows related to:
@@ -112,7 +154,9 @@ The script produces NDVI data only, not labels or classifier inputs. Once you ha
 
 ## Running the Classification
 
-`Classification.js` uses the composites from both data preparation scripts. Run those first.
+This section describes **Path B (from scratch)**. For Path A, see [Quick start](#quick-start): with `WORKFLOW = 'author_data'`, the composite folder, naming, HISTARFM seasons, and labeled data are set automatically, and only `OUTPUT_FOLDER` needs to be set.
+
+For Path B, set `WORKFLOW = 'from_scratch'` and run both data preparation scripts first. The settings marked `[from_scratch]` in the script then apply.
 
 **1. Prepare labeled data.** The ground-truth data from the paper (roadside tillage transect surveys) are not included. Upload your own labeled points as two Earth Engine table assets, one for training and one for testing. The labels can come from any source, such as field surveys or the [optional NDVI step](#labeling-the-ground-truth-optional). The points need these properties:
 
@@ -125,24 +169,42 @@ The script takes the predictor values for each point from the composite of its s
 
 **2. Edit the SETTINGS block:** the composite folder, the seasons, which seasons use the HISTARFM composites (`HISTARFM_SEASONS`; 2009–10, 2012–13, 2014–15, and 2017–18 by default), the labeled data assets, and the output locations.
 
-**3. Click Run and check the Console:** point counts, the validation error matrix, overall accuracy, kappa, producer's and user's accuracy, the out-of-bag error, and a variable importance chart. Then start the exports from the **Tasks** tab.
+`COMPOSITE_NAMING` tells the script how the composite assets are named: `'season'` (the default) for composites made by the data preparation scripts (`Landsat_two_composites_2019_2020`), or `'year'` for composites named by the fall year only (`Landsat_two_composites_2019`), as in the original workflow.
+
+**3. Click Run and start the exports from the Tasks tab.** The Console shows the point counts. With `SHOW_RESULTS_IN_CONSOLE = true`, it also shows the error matrix, overall accuracy, kappa, and producer's and user's accuracy; with `COMPUTE_IMPORTANCE = true`, the out-of-bag error and a variable importance chart. Both are off by default because large models can exceed the Console's limits (see Model size); the accuracy is always exported to `cover_crop_accuracy.csv`.
 
 **Model:** random forest (`ee.Classifier.smileRandomForest`, 500 trees, 2 variables per split) with 8 predictors: minimum and maximum NDVI and median SWIR1 and SWIR2, from both the October–December and January–April composites.
+
+**Model size.** The original model grew every tree to full depth. With tens of thousands of training points, 500 full-depth trees are now too large for Earth Engine ("Computed value is too large"), even in exports. The script therefore requires at least 5 training points per leaf (`MIN_LEAF_POPULATION = 5`), which keeps the trees smaller and usually changes accuracy very little; results will differ slightly from the paper. If the error still appears, raise `MIN_LEAF_POPULATION` or set `MAX_NODES`.
+- `SHOW_RESULTS_IN_CONSOLE = false` sends results only to the exports, which have higher limits than the Console.
+- `COMPUTE_IMPORTANCE = false` skips variable importance and the out-of-bag error. Both come from `Classifier.explain()`, which describes every tree and fails first for large models; the accuracy assessment and maps do not need them.
 
 **Outputs**
 
 | Output | Location | Contents |
 |---|---|---|
-| `cover_crop_classes_<Y>_<Y+1>` | Earth Engine assets (`OUTPUT_FOLDER`) | Four-class map (values 1–4), 30 m, EPSG:4326. |
-| `<Y>_reclassified.tif` | Google Drive | Cover crop (1, classes 1–3) vs. no cover (0, class 4), labeled by the fall year. This is the input format used by the yield analysis in [GEE-data_large_scale_yield_modeling](https://github.com/KushalKC1094/GEE-data_large_scale_yield_modeling). |
+| `cover_crop_classes_<Y>_<Y+1>` | Earth Engine assets (`OUTPUT_FOLDER`) | Four-class map (values 1–4), 30 m, EPSG:4326. Read by `Map_area_classified_results.js`. Set `EXPORT_CLASS_MAPS_TO_ASSETS = false` to skip. |
+| `<Y>_reclassified.tif` | Google Drive | Cover crop (1, classes 1–3) vs. no cover (0, class 4), labeled by the fall year. This is the input format used by the yield analysis in [GEE-data_large_scale_yield_modeling](https://github.com/KushalKC1094/GEE-data_large_scale_yield_modeling). Set `EXPORT_BINARY_MAPS_TO_DRIVE = false` to skip. |
 | `cover_crop_validation_points.csv` | Google Drive | Testing points with reference and predicted classes. |
-| `cover_crop_accuracy.csv` | Google Drive | Error matrix, overall accuracy, kappa, producer's and user's accuracy, out-of-bag error. |
+| `cover_crop_accuracy.csv` | Google Drive | Error matrix, overall accuracy, kappa, producer's and user's accuracy, and the numbers of training and testing points. |
+| `cover_crop_variable_importance.csv` | Google Drive | Variable importance and out-of-bag error (only with `COMPUTE_IMPORTANCE = true`). |
 
 Maps cover corn and soybean pixels only (from the Cropland Data Layer of the year of the fall).
 
 ## Area and Maps
 
-`Map_area_classified_results.js` summarizes the four-class maps saved as assets by `Classification.js`. Set `CLASS_FOLDER` and `COMPOSITE_FOLDER` in the **SETTINGS** block, click **Run**, and start the exports from the **Tasks** tab.
+`Map_area_classified_results.js` summarizes the four-class maps that `Classification.js` saves as Earth Engine assets. Run the classification's `cover_crop_classes_…` asset exports first and wait for them to finish.
+
+Use the same `WORKFLOW` as in `Classification.js`. With `'author_data'`, set only `CLASS_FOLDER` (to the classification's `OUTPUT_FOLDER`). With `'from_scratch'`, set these to match `Classification.js`:
+
+| Setting in `Map_area_classified_results.js` | Must match in `Classification.js` |
+|---|---|
+| `CLASS_FOLDER` | `OUTPUT_FOLDER` |
+| `COMPOSITE_FOLDER` | `COMPOSITE_FOLDER` |
+| `HISTARFM_SEASONS` | `HISTARFM_SEASONS` |
+| `COMPOSITE_NAMING` | `COMPOSITE_NAMING` |
+
+Then click **Run**, and start the exports from the **Tasks** tab.
 
 | Output | Contents |
 |---|---|
@@ -176,7 +238,7 @@ with *t* in years and *k* = 1, 2 cycles per year, and summarizes the observed an
 
 ## Notes for Reuse
 
-- **Private assets:** the original scripts loaded the watershed boundary, ground-truth data, and field polygons from the author's Earth Engine account (`users/kessi9400/...`), which is not accessible to others. The updated scripts use the public USGS Watershed Boundary Dataset for the watershed; ground-truth points and field polygons must be supplied as your own assets (see each section above).
+- **Author's assets:** the composites and training and testing tables in `users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL` are shared publicly for Path A. The original field data and ground-truth surveys are not shared. The updated scripts load the watershed boundary from the public USGS Watershed Boundary Dataset.
 - **Asset paths:** set the `projects/your-cloud-project/...` placeholders in each script's **SETTINGS** block to your own Earth Engine project and folders.
 - **Running a script:** copy its contents into a new script in the GEE Code Editor and click **Run**. Exports appear in the **Tasks** tab; click **Run** on each to start it.
 
