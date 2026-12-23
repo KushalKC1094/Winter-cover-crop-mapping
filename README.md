@@ -27,12 +27,12 @@ There are two ways to run the workflow. Both run entirely in the [Google Earth E
 
 | | **Path A: use the author's data** | **Path B: run from scratch** |
 |---|---|---|
-| **Use when** | You want the classification, maps, and area statistics without preparing any data. | You want to build everything yourself, for example with new seasons, a new study area, or updated imagery. |
-| **You need** | An Earth Engine account. | An Earth Engine account, **your own ground-truth points** (the only data not available publicly), and access to HISTARFM for part 2. |
+| **Use when** | You want the classification, maps, and area statistics without preparing any data, and have been given access to the author's data. | You want to build everything yourself, for example with new seasons, a new study area, or updated imagery. |
+| **You need** | An Earth Engine account and **access to the author's data, granted on request** (see below). | An Earth Engine account, **your own ground-truth points**, and access to HISTARFM for part 2. All other data are public. |
 | **Scripts to run** | `Classification.js`, then `Map_area_classified_results.js` | `Data preparation part1.js`, `Data preparation part2.js`, then `Classification.js` and `Map_area_classified_results.js` |
 | **Setting** | `WORKFLOW = 'author_data'` (the default) | `WORKFLOW = 'from_scratch'` |
 
-The author's data are shared publicly in the Earth Engine folder `users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL`:
+**The author's data are not public.** They are available on request from the authors of the [paper](#related-publication). Include the Google account you use for Earth Engine, so the following assets in `users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL` can be shared with it:
 
 | Asset | Contents |
 |---|---|
@@ -42,12 +42,13 @@ The author's data are shared publicly in the Earth Engine folder `users/kessi940
 
 ### Path A: use the author's data
 
-1. **Create an asset folder for your results.** In the Code Editor's **Assets** tab, click **NEW → Folder** (e.g. `cover_crop_maps`). Its path looks like `projects/your-cloud-project/assets/cover_crop_maps`.
-2. **Classify.** Open `Classification.js` in a new script. Leave `WORKFLOW = 'author_data'`, set `OUTPUT_FOLDER` to your folder, and click **Run**. In the **Tasks** tab, run:
+1. **Request access** to the author's data (see above). Until access is granted, the scripts stop with an "asset not found" or permission error.
+2. **Create an asset folder for your results.** In the Code Editor's **Assets** tab, click **NEW → Folder** (e.g. `cover_crop_maps`). Its path looks like `projects/your-cloud-project/assets/cover_crop_maps`.
+3. **Classify.** Open `Classification.js` in a new script. Leave `WORKFLOW = 'author_data'`, set `OUTPUT_FOLDER` to your folder, and click **Run**. In the **Tasks** tab, run:
    - `cover_crop_accuracy` and `cover_crop_validation_points`: the accuracy assessment (CSV files in Google Drive).
    - the 12 `cover_crop_classes_<Y>_<Y+1>` tasks: the four-class maps, saved to your asset folder.
    - optionally, the 12 `<Y>_reclassified` tasks: cover crop / no cover maps for the yield analysis.
-3. **Wait for the map tasks to finish**, then open `Map_area_classified_results.js`. Leave `WORKFLOW = 'author_data'`, set `CLASS_FOLDER` to the same folder as `OUTPUT_FOLDER`, and click **Run**. The Console shows the area of each category per season and the maps; the **Tasks** tab exports the area table and GeoTIFFs.
+4. **Wait for the map tasks to finish**, then open `Map_area_classified_results.js`. Leave `WORKFLOW = 'author_data'`, set `CLASS_FOLDER` to the same folder as `OUTPUT_FOLDER`, and click **Run**. The Console shows the area of each category per season and the maps; the **Tasks** tab exports the area table and GeoTIFFs.
 
 The author's training and testing tables already contain predictor values sampled from the author's composites, so they only work with those composites. `WORKFLOW = 'author_data'` sets this up automatically; do not combine the author's tables with composites you make yourself.
 
@@ -238,7 +239,7 @@ with *t* in years and *k* = 1, 2 cycles per year, and summarizes the observed an
 
 ## Notes for Reuse
 
-- **Author's assets:** the composites and training and testing tables in `users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL` are shared publicly for Path A. The original field data and ground-truth surveys are not shared. The updated scripts load the watershed boundary from the public USGS Watershed Boundary Dataset.
+- **Author's assets:** the composites and training and testing tables used in Path A are not public; they are shared on request (see [Quick start](#quick-start)). The original field data and ground-truth surveys are not shared. The updated scripts load the watershed boundary from the public USGS Watershed Boundary Dataset.
 - **Asset paths:** set the `projects/your-cloud-project/...` placeholders in each script's **SETTINGS** block to your own Earth Engine project and folders.
 - **Running a script:** copy its contents into a new script in the GEE Code Editor and click **Run**. Exports appear in the **Tasks** tab; click **Run** on each to start it.
 
@@ -268,7 +269,3 @@ If you use or adapt this code, please cite:
   doi     = {10.3390/rs13142689}
 }
 ```
-
-## Author
-
-Kushal KC, The Ohio State University
