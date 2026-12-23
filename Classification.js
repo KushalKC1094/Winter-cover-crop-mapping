@@ -52,23 +52,27 @@
 // ---- SETTINGS ---------------------------------------------------------------
 
 // Asset folder with the composites from parts 1 and 2
-var COMPOSITE_FOLDER = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL';
+var COMPOSITE_FOLDER = 'projects/your-cloud-project/assets/cover_crop_composites';
+
+// How the composite assets are named:
+//   'season': <source>_two_composites_<Y>_<Y+1>  (Data preparation scripts in this repository)
+//   'year':   <source>_two_composites_<Y>        (the original composites)
+var COMPOSITE_NAMING = 'season';
 
 // Seasons to classify, by the year of the fall (2008 = 2008-09)
 var SEASON_START_YEARS = [2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019];
 
 // Seasons that use the HISTARFM composites (part 2) instead of Landsat (part 1)
-var HISTARFM_SEASONS = [];
+var HISTARFM_SEASONS = [2009, 2012, 2014, 2017];
 
 // Labeled points (see header)
-var TRAINING_DATA = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL/trainGEE_extended';
-var TESTING_DATA  = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL/testGEE_extended';
-
+var TRAINING_DATA = 'projects/your-cloud-project/assets/cover_crop_training';
+var TESTING_DATA  = 'projects/your-cloud-project/assets/cover_crop_testing';
 // true:  sample predictor values from the composites at each point's location
 //        (points need a geometry and a season_start_year property)
 // false: use the predictor values already stored in the tables (as in the
 //        original script; valid only with the composites they came from)
-var SAMPLE_FROM_COMPOSITES = false;
+var SAMPLE_FROM_COMPOSITES = true;
 
 // Predictors and random forest settings from the original script
 var PREDICTORS = ['ndvi_max', 'ndvi_min', 'ndvi_min_1', 'ndvi_max_1',
@@ -78,27 +82,26 @@ var VARIABLES_PER_SPLIT = 2;
 var RANDOM_SEED = 0;
 
 // Tree size. The original grew every tree to full depth (MIN_LEAF_POPULATION = 1,
-// no MAX_NODES). With many training points, 500 such trees can be too large for
-// the Console ("Computed value is too large"). Two options:
-//   1. Keep the original model and set SHOW_RESULTS_IN_CONSOLE = false: results
-//      then come only from the exports (Tasks tab), which have higher limits.
-//   2. Limit tree size, e.g. MIN_LEAF_POPULATION = 5 or MAX_NODES = 500, which
-//      shrinks the model a lot and usually changes accuracy very little.
-var MIN_LEAF_POPULATION = 1;       // original: 1
+// no MAX_NODES). With tens of thousands of training points, 500 full-depth trees
+// are too large for Earth Engine ("Computed value is too large"), even in
+// exports. Requiring at least MIN_LEAF_POPULATION training points per leaf keeps
+// the trees smaller and usually changes accuracy very little. If the model is
+// still too large, raise it (e.g. 10 or 20) or set MAX_NODES (e.g. 500).
+var MIN_LEAF_POPULATION = 5;       // original: 1
 var MAX_NODES = null;              // original: null (no limit)
-var SHOW_RESULTS_IN_CONSOLE = false;
+var SHOW_RESULTS_IN_CONSOLE = true;
 
 // Variable importance and the out-of-bag error come from Classifier.explain(),
 // which describes every tree and fails ("Computed value is too large") for
 // large full-depth models, even in exports. Set false to skip them; the
 // accuracy assessment and maps do not need them.
-var COMPUTE_IMPORTANCE = false;
+var COMPUTE_IMPORTANCE = true;
 
 // Outputs
-var OUTPUT_FOLDER = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL';  // assets
+var OUTPUT_FOLDER = 'projects/your-cloud-project/assets/cover_crop_maps';  // assets
 var DRIVE_FOLDER = 'GEE_cover_crop_mapping';                               // binary maps
-var EXPORT_CLASS_MAPS_TO_ASSETS = true;
-var EXPORT_BINARY_MAPS_TO_DRIVE = true;
+var EXPORT_CLASS_MAPS_TO_ASSETS = true;    // read by Map_area_classified_results.js
+var EXPORT_BINARY_MAPS_TO_DRIVE = true;    // <Y>_reclassified.tif for the yield analysis
 
 // Maumee River Watershed (USGS Watershed Boundary Dataset)
 var roi = ee.FeatureCollection('USGS/WBD/2017/HUC08')
@@ -113,10 +116,14 @@ var PALETTE      = ['1FA418', 'F3EF0C', '0C19F3', 'F90B0B'];  // green, yellow, 
 
 // ---- COMPOSITES -------------------------------------------------------------
 
+function compositeName(source, year) {
+  return COMPOSITE_FOLDER + '/' + source + '_two_composites_' + year +
+         (COMPOSITE_NAMING === 'season' ? '_' + (year + 1) : '');
+}
+
 function compositeFor(year) {
   var source = HISTARFM_SEASONS.indexOf(year) !== -1 ? 'HISTARFM' : 'Landsat';
-  return ee.Image(COMPOSITE_FOLDER + '/' + source + '_two_composites_' + year)
-    .select(PREDICTORS);
+  return ee.Image(compositeName(source, year)).select(PREDICTORS);
 }
 
 // ---- LABELED DATA -----------------------------------------------------------
