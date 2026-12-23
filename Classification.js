@@ -52,17 +52,17 @@
 // ---- SETTINGS ---------------------------------------------------------------
 
 // Asset folder with the composites from parts 1 and 2
-var COMPOSITE_FOLDER = 'projects/your-cloud-project/assets/cover_crop_composites';
+var COMPOSITE_FOLDER = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL';
 
 // Seasons to classify, by the year of the fall (2008 = 2008-09)
 var SEASON_START_YEARS = [2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019];
 
 // Seasons that use the HISTARFM composites (part 2) instead of Landsat (part 1)
-var HISTARFM_SEASONS = [2009, 2012, 2014, 2017];
+var HISTARFM_SEASONS = [];
 
 // Labeled points (see header)
-var TRAINING_DATA = 'projects/your-cloud-project/assets/cover_crop_training';
-var TESTING_DATA  = 'projects/your-cloud-project/assets/cover_crop_testing';
+var TRAINING_DATA = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL/testGEE_extended';
+var TESTING_DATA  = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL/testGEE_extended';
 var SAMPLE_FROM_COMPOSITES = true;
 
 // Predictors and random forest settings from the original script
@@ -93,7 +93,7 @@ var PALETTE      = ['1FA418', 'F3EF0C', '0C19F3', 'F90B0B'];  // green, yellow, 
 
 function compositeFor(year) {
   var source = HISTARFM_SEASONS.indexOf(year) !== -1 ? 'HISTARFM' : 'Landsat';
-  return ee.Image(COMPOSITE_FOLDER + '/' + source + '_two_composites_' + year + '_' + (year + 1))
+  return ee.Image(COMPOSITE_FOLDER + '/' + source + '_two_composites_' + year)
     .select(PREDICTORS);
 }
 
@@ -102,14 +102,25 @@ function compositeFor(year) {
 // Predictor values at the labeled points, from the composite of each point's season
 function samplePoints(points) {
   if (!SAMPLE_FROM_COMPOSITES) return points;
+  
+  // Check if the property 'season_start_year' exists in the points
+  var hasSeasonProperty = ee.Feature(points.first()).propertyNames().contains('season_start_year');
+
   return ee.FeatureCollection(SEASON_START_YEARS.map(function(year) {
+    // If property exists, filter by year. Otherwise, use all points for every year.
+    var pointsToSample = ee.Algorithms.If(
+      hasSeasonProperty,
+      points.filter(ee.Filter.eq('season_start_year', year)),
+      points
+    );
+    
     return compositeFor(year).sampleRegions({
-      collection: points.filter(ee.Filter.eq('season_start_year', year)),
+      collection: ee.FeatureCollection(pointsToSample),
       properties: ['cover', 'season_start_year'],
       scale: 30,
       tileScale: 4
     });
-  })).flatten();
+  })).flatten().filter(ee.Filter.notNull(PREDICTORS)); // Remove masked pixels
 }
 
 var trainingPoints = ee.FeatureCollection(TRAINING_DATA);
