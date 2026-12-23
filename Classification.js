@@ -51,28 +51,38 @@
 
 // ---- SETTINGS ---------------------------------------------------------------
 
-// Asset folder with the composites from parts 1 and 2
+// Which data to use (see "Quick start" in the README):
+//   'author_data'  : the author's composites and labeled training and testing
+//                    data, shared publicly. Nothing else to prepare: set your
+//                    own OUTPUT_FOLDER below and run. The settings marked
+//                    [from_scratch] are then replaced automatically.
+//   'from_scratch' : your own composites (from the two data preparation
+//                    scripts) and your own labeled points.
+var WORKFLOW = 'author_data';
+var AUTHOR_FOLDER = 'users/kessi9400/Landsat7_8_oct_april_two_composites_with_CDL';
+
+// [from_scratch] Asset folder with the composites from parts 1 and 2
 var COMPOSITE_FOLDER = 'projects/your-cloud-project/assets/cover_crop_composites';
 
 // How the composite assets are named:
 //   'season': <source>_two_composites_<Y>_<Y+1>  (Data preparation scripts in this repository)
 //   'year':   <source>_two_composites_<Y>        (the original composites)
-var COMPOSITE_NAMING = 'season';
+var COMPOSITE_NAMING = 'season';   // [from_scratch]
 
 // Seasons to classify, by the year of the fall (2008 = 2008-09)
 var SEASON_START_YEARS = [2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019];
 
 // Seasons that use the HISTARFM composites (part 2) instead of Landsat (part 1)
-var HISTARFM_SEASONS = [2009, 2012, 2014, 2017];
+var HISTARFM_SEASONS = [2009, 2012, 2014, 2017];   // [from_scratch]
 
-// Labeled points (see header)
+// [from_scratch] Labeled points (see header)
 var TRAINING_DATA = 'projects/your-cloud-project/assets/cover_crop_training';
 var TESTING_DATA  = 'projects/your-cloud-project/assets/cover_crop_testing';
 // true:  sample predictor values from the composites at each point's location
 //        (points need a geometry and a season_start_year property)
 // false: use the predictor values already stored in the tables (as in the
 //        original script; valid only with the composites they came from)
-var SAMPLE_FROM_COMPOSITES = true;
+var SAMPLE_FROM_COMPOSITES = true;   // [from_scratch]
 
 // Predictors and random forest settings from the original script
 var PREDICTORS = ['ndvi_max', 'ndvi_min', 'ndvi_min_1', 'ndvi_max_1',
@@ -89,19 +99,34 @@ var RANDOM_SEED = 0;
 // still too large, raise it (e.g. 10 or 20) or set MAX_NODES (e.g. 500).
 var MIN_LEAF_POPULATION = 5;       // original: 1
 var MAX_NODES = null;              // original: null (no limit)
-var SHOW_RESULTS_IN_CONSOLE = true;
+var SHOW_RESULTS_IN_CONSOLE = false;   // true shows results in the Console if the model is small enough
 
 // Variable importance and the out-of-bag error come from Classifier.explain(),
 // which describes every tree and fails ("Computed value is too large") for
 // large full-depth models, even in exports. Set false to skip them; the
 // accuracy assessment and maps do not need them.
-var COMPUTE_IMPORTANCE = true;
+var COMPUTE_IMPORTANCE = false;
 
 // Outputs
-var OUTPUT_FOLDER = 'projects/your-cloud-project/assets/cover_crop_maps';  // assets
+// Your own asset folder for the classified maps (needed in both workflows; create it
+// in the Assets tab first)
+var OUTPUT_FOLDER = 'projects/your-cloud-project/assets/cover_crop_maps';
 var DRIVE_FOLDER = 'GEE_cover_crop_mapping';                               // binary maps
 var EXPORT_CLASS_MAPS_TO_ASSETS = true;    // read by Map_area_classified_results.js
 var EXPORT_BINARY_MAPS_TO_DRIVE = true;    // <Y>_reclassified.tif for the yield analysis
+
+// ---- WORKFLOW PRESET ----------------------------------------------------------
+// The author's training and testing tables already hold predictor values
+// sampled from the author's composites, so the two are always used together.
+if (WORKFLOW === 'author_data') {
+  COMPOSITE_FOLDER = AUTHOR_FOLDER;
+  COMPOSITE_NAMING = 'year';
+  HISTARFM_SEASONS = [];
+  TRAINING_DATA = AUTHOR_FOLDER + '/trainGEE_extended';
+  TESTING_DATA  = AUTHOR_FOLDER + '/testGEE_extended';
+  SAMPLE_FROM_COMPOSITES = false;
+}
+print('Workflow:', WORKFLOW);
 
 // Maumee River Watershed (USGS Watershed Boundary Dataset)
 var roi = ee.FeatureCollection('USGS/WBD/2017/HUC08')
